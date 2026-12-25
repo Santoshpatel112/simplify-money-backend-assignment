@@ -1,197 +1,107 @@
 # ledger-sync
 
-Scaffolding for the Simplify Money **Software Engineering Intern (Backend, Java)** take-home.
+Simplify Money **Software Engineer/Intern (Backend, Java)** take-home — completed implementation.
 
-Read this file completely before you write any code. Then read
-`fixtures/corpus-a.jsonl` — not all 500 lines, but enough of them that you stop
-being surprised.
+Turns raw bank SMS and alert emails into a deduplicated, categorized, balance-reconciled ledger backed by both H2 SQL (legacy) and a single-table DynamoDB document store.
 
-> **Do not open a pull request here.** Work in your own fork and submit by email.
-> PRs opened against this repository are closed automatically and are not seen
-> as part of your submission.
-
----
-
-## What this service is for
-
-Simplify Money tells a user where their money went. To do that, something has to
-read the bank SMS and bank emails sitting on their phone and turn them into a
-ledger the user can trust.
-
-This repository is that something, half-finished, with a live incident open
-against it.
+> Detailed write-ups:
+> - [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
+> - [Incident Note (`INC-2026-09-11`)](docs/INCIDENT_NOTE.md)
+> - [Decision Log, Document Model, AI Disclosure & Walkthrough Prep](docs/APPROACH.md)
+> - [Testing & Verification Report](docs/TESTING.md)
+> - [Final Submission Checklist](docs/FINAL_SUBMISSION_CHECKLIST.md)
 
 ---
 
-## What you are being asked to do, exactly
+## Quick Start (< 5 minutes)
 
-**Input:** `fixtures/corpus-a.jsonl` — one JSON object per line, each a single
-SMS or email exactly as the phone uploaded it:
-
-```json
-{"message_id":"m-00004-9c11ae","channel":"sms","sender":"AD-HDFCBK-S",
- "received_at":"2026-07-04T07:19:00+05:30","device_id":"dev-3f1a90c47b21",
- "body":"Rs.5 debited from a/c **4821 on 04-07-26 at 07:19 to UPI/WATER CAN. Avl Bal: Rs.92,213.10. Not you? Call 18002586161"}
-```
-
-**Output:** three JSON files, written by `report <dir>`.
-
-### 1. `ledger.json` — one entry per real transaction
-
-```json
-{"transactions": [
-  {"account_last4":"4821","occurred_at":"2026-07-04T20:24:00+05:30",
-   "direction":"debit","amount":"2499.50","category":"SPEND",
-   "merchant":"AMAZON PAY","source_message_ids":["m-00087-1a2b3c","m-00089-77de01"]}
-]}
-```
-
-`occurred_at` is when the **bank says the transaction happened**, not when the
-message arrived. `amount` always carries two decimal places and is always
-positive — `direction` carries the sign. `source_message_ids` lists every
-message that evidences this one transaction; there is often more than one.
-
-### 2. `summary.json` — per-account totals
-
-```json
-{"accounts": {
-  "4821": {"spend":"87068.38","income":"101340.83",
-           "micro_count":52,"micro_total":"2357.51",
-           "transferred_out":"25000.00","transferred_in":"6000.00"}
-}}
-```
-
-### 3. `reconciliation.json` — anything your ledger cannot account for
-
-```json
-{"discrepancies": [
-  {"account_last4":"4821","occurred_at":"...","amount":"...","note":"..."}
-]}
-```
-
-We are not telling you how to find these, or whether there are any. Working out
-what "cannot account for" means here, and what in the data lets you check it, is
-part of the task.
-
----
-
-## The four categories
-
-Every transaction gets exactly one.
-
-| Category | What it means |
-|---|---|
-| `SPEND` | Money left the user and is gone |
-| `INCOME` | Money arrived and is theirs |
-| `MICRO` | A UPI debit of **₹100 or less**. Still spending, but reported as one rolled-up line rather than listed individually |
-| `TRANSFER` | One leg of the user moving their own money **between their own accounts**. Real — the money moved — but it is neither spending nor income, and counting it as either inflates both |
-
-`micro_total` is the sum of `MICRO`. `spend` is the sum of `SPEND` and does
-**not** include `MICRO` or `TRANSFER`. `income` likewise excludes `TRANSFER`.
-
----
-
-## Your checkpoint
-
-`fixtures/corpus-a-totals.json` gives you the expected transaction count, the
-opening and closing balance, and the category totals for each account. No
-row-level answers. Use it to check yourself.
-
-If your numbers do not match it, **say so and say why.** A submission whose
-numbers match because they were made to match is worse than one that does not
-match and explains itself. We can tell the difference, and we check.
-
----
-
-## Where the code is now
-
-```
-src/main/java/in/simplifymoney/ledgersync/
-  model/       RawMessage, NormalizedTxn, Category, Direction
-  json/        a small JSON reader/writer, so this builds with only a JDK
-  parse/       one parser per message format
-  ingest/      reads a corpus, saves what it finds
-  store/       the SQL ledger, and the document store you are going to add
-  report/      the three output documents
-  App.java     migrate | ingest | report
-  SelfCheck.java
-```
-
-Run it (needs a JDK, version 17 or newer — 17 and 21 both work; nothing else to install):
+Prerequisites: **JDK 17+** (tested on JDK 26 targeting `--release 17`). Docker is only needed for live DynamoDB Local.
 
 ```bash
-./verify.sh                      # compile + run the pipeline, no network needed
-./gradlew test                   # the test suite (needs network once, for JUnit)
+# 1. Dependency-free smoke check (compiles with javac alone, no network/DB)
+bash verify.sh
+
+# 2. Full JUnit 5 test suite (33 tests)
+./gradlew test
+
+# 3. SQL pipeline & report generation
 ./gradlew run --args="migrate"
 ./gradlew run --args="ingest fixtures/corpus-a.jsonl"
 ./gradlew run --args="report submission/"
+
+# 4. Start DynamoDB Local (requires Docker) and run backfill + consistency check
+docker compose up -d
+./gradlew run --args="backfill --dynamodb"
+./gradlew run --args="check-consistency --dynamodb"
+
+# Offline equivalents (no Docker required)
+./gradlew run --args="backfill --in-memory"
+./gradlew run --args="check-consistency --in-memory"
+
+# 5. 100,000-transaction document model benchmark
+./gradlew run --args="benchmark 100000"
 ```
 
-`./verify.sh` today prints 323 transactions where the totals file expects 257,
-and balances that are nowhere near what the banks state. That is the starting
-point, not a bug you have hit.
+---
+
+## Corpus-A Results & Honest Reconciliation Note
+
+Output written by `./gradlew run --args="report submission/"`:
+- `submission/ledger.json` — 256 deduplicated transactions (all IST `+05:30`, 2dp positive amounts, sorted `source_message_ids`)
+- `submission/summary.json` — per-account `spend`, `income`, `micro_count`, `micro_total`, `transferred_out`, `transferred_in`
+- `submission/reconciliation.json` — 1 balance discrepancy on account `**4821`
+
+| Account | Metric | Produced | `corpus-a-totals.json` | Diff |
+|---|---|---:|---:|---:|
+| **9075** | Transactions | 91 | 91 | 0 |
+| **9075** | `spend` | 39058.11 | 39058.11 | **0.00** |
+| **9075** | `income` | 41450.33 | 41450.33 | **0.00** |
+| **9075** | `micro_count` / `micro_total` | 45 / 2086.34 | 45 / 2086.34 | **0 / 0.00** |
+| **9075** | `transferred_out` / `transferred_in` | 6000.00 / 25000.00 | 6000.00 / 25000.00 | **0.00 / 0.00** |
+| **9075** | Closing balance | 51210.63 | 51210.63 | **0.00** |
+| **4821** | Transactions | 145 | 146 | -1 (missing msg) |
+| **4821** | `spend` | 79568.38 | 87068.38 | **-7500.00** |
+| **4821** | `income` | 101340.83 | 101340.83 | **0.00** |
+| **4821** | `micro_count` / `micro_total` | 52 / 2357.51 | 52 / 2357.51 | **0 / 0.00** |
+| **4821** | `transferred_out` / `transferred_in` | 25000.00 / 6000.00 | 25000.00 / 6000.00 | **0.00 / 0.00** |
+| **3310** (card) | Transactions | 20 | 20 (implied) | 0 |
+
+**Why `4821` differs by ₹7,500.00:** No message in `fixtures/corpus-a.jsonl` evidences a ₹7,500.00 debit. Between `2026-07-29T11:53:00+05:30` (`Avl Bal 36054.05`) and `2026-07-29T17:06:00+05:30` (`DEBIT 75.00`, `Avl Bal 28479.05`), the bank balance dropped by an unaccounted **₹7,500.00**. Rather than fabricating a transaction, `ledger.json` remains strictly faithful to the source messages and `reconciliation.json` reports the exact discrepancy.
 
 ---
 
-## What is missing, in the order we would do it
+## Document Model (DynamoDB Single-Table) & 100,000-Transaction Numbers
 
-1. **`EmailParser` is a stub.** Every email in the corpus is currently dropped.
-2. **`IciciSmsParser` reads one of the ICICI formats.** There is at least one
-   more in the corpus, falling straight through.
-3. **Nothing deduplicates.** `IngestService` saves one transaction per message.
-   One transaction is not one message.
-4. **Categories are decided from the direction alone.** No `MICRO`, no
-   `TRANSFER`.
-5. **`Reports.summary` adds up whatever it is given.** It does not roll micro
-   spends up and does not know a transfer is not spending.
-6. **`Reports.reconciliation` is not written.**
-7. **`DocumentStore`, `Backfill` and `ConsistencyChecker` are interfaces with no
-   implementation.** See below.
-8. **`incident/INC-2026-09-11.md` is open.** Start here — it will teach you more
-   about this codebase than reading it will.
+Table `ledger_sync` with partition key `PK` (S) and sort key `SK` (S). Zero GSIs required. Monetary amounts are stored as exact 2-decimal Strings.
 
----
+| Entity | `PK` | `SK` | Served Query |
+|---|---|---|---|
+| Transaction | `ACCT#<last4>#MONTH#<YYYY-MM>` | `TXN#<occurredAtIsoIST>#<txnKey>` | Q1 (`ScanIndexForward=false`) |
+| Account Totals | `ACCT#<last4>#TOTALS` | `SUMMARY` | Q2 (`GetItem`) |
+| Message Ref | `MSG#<messageId>` | `TXN` | Q3 (`GetItem`, denormalized snapshot) |
 
-## The document store
+**Examined vs Returned at 100,000 transactions (200,004 total items across 4 accounts):**
 
-The ledger is moving off SQL onto a document store. **DynamoDB preferred,
-MongoDB fine** — your choice, and say why. It must run from your
-`docker compose up`.
+> Measured via `InMemoryDocumentStore` simulating the exact single-table `PK`/`SK` model because Docker is not installed on this host. Run `./gradlew run --args="backfill --dynamodb"` against `docker compose up -d` on a Docker host to verify wire-level `ScannedCount`/`Count`.
 
-`DocumentStore` declares the only three queries this service makes:
-
-1. one account's transactions for one month, newest first
-2. running totals per category for an account
-3. given a message id, which transaction did it produce
-
-Design your documents so the engine serves these directly. We are not going to
-tell you what a document should look like — that decision is the exercise.
-
-For each of the three, **report how many items the engine examined versus how
-many it returned, at 100,000 transactions.** DynamoDB gives you `ScannedCount`
-and `Count`; MongoDB gives you `totalDocsExamined` and `nReturned`. Put the six
-numbers in your README.
-
-Then:
-
-- **`Backfill`** moves what is already in SQL across. Two things to know: the
-  SQL store has been running without a uniqueness guarantee for a long time, and
-  this will be run more than once, including after a partial failure.
-- **`ConsistencyChecker`** proves the two stores agree and names precisely where
-  they do not. We will run yours against a document store we have deliberately
-  altered. It has to find what we changed. A checker that compares row counts
-  will not.
+| Query | Examined | Returned |
+|---|---:|---:|
+| **Q1** `forAccountMonth("4821", 2025-06)` | **1,080** | **1,080** |
+| **Q2** `categoryTotals("4821")` | **1** | **1** |
+| **Q3** `byMessageId("m-bench-50000")` | **1** | **1** |
 
 ---
 
-## Rules
+## Incident Summary (`INC-2026-09-11`)
 
-- `model/NormalizedTxn.java`, `model/Category.java` and
-  `src/test/.../NormalizedTxnContractTest.java` are **frozen**. Do not edit
-  them. Everything behind them is yours.
-- Java. Any framework, or none — say why in your decision log.
-- Real commit history. Not one squashed commit.
-- If something in here is wrong or unclear, **email us**. Guessing when you
-  could have asked is a worse signal than asking.
+Whole-rupee amounts (`Rs.5`, `INR 18,000`, `INR20`) failed `Amounts.AMOUNT` (`\.[0-9]{2}` required) at `Amounts.java:18` and silently fell through to `Avl Bal` (`Rs.92,213.10`). In `corpus-a.jsonl`, **38 SMS messages / 24 unique transactions** (+ 2 emails) were affected. Fixed with optional decimal matching, balance-clause stripping, anchored capture groups in all parsers, and regression tests. Full 5-line channel note and RCA: [docs/INCIDENT_NOTE.md](docs/INCIDENT_NOTE.md).
 
-`talent.acquisition@simplifymoney.in`
+---
+
+## Key Rules Respected
+
+- `model/NormalizedTxn.java`, `model/Category.java`, and `src/test/.../NormalizedTxnContractTest.java` are **unmodified**.
+- `db/migration/V2__seed.sql` is **unmodified** (legacy dirty rows preserved for `Backfill` and `ConsistencyChecker`).
+- `db/migration/V1__initial.sql` line 3 was updated from `IDENTITY PRIMARY KEY` to `BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY` to fix an inherited H2 2.2.224 `MODE=PostgreSQL` migration failure.
+- Pure JDK compilation (`./verify.sh`) remains intact; `DynamoDbDocumentStore` uses JDK 17 `HttpClient` + SigV4 against DynamoDB's `2012-08-10` JSON API.
+- Manual deliverables (Task 0, Task 1 Track teardown, walkthrough video, CV, submission email) are tracked honestly in [docs/FINAL_SUBMISSION_CHECKLIST.md](docs/FINAL_SUBMISSION_CHECKLIST.md).
