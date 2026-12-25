@@ -6,7 +6,7 @@ All results below were actually executed in this workspace on 2026-12-25.
 
 | Command | Result | Details |
 |---|---|---|
-| `bash verify.sh` (baseline, before edits) | Exit 0 | 323 txns written (expected 257), `**4821` diff `-1254130.19` (reproduced `INC-2026-09-11`) |
+| `bash verify.sh` (baseline, before edits — prior to `chmod +x`) | Exit 0 | 323 txns written (expected 257), `**4821` diff `-1254130.19` (reproduced `INC-2026-09-11`) |
 | `./gradlew test` (baseline, before edits) | Exit 0 | Baseline tests passed (masking integer-rupee bug) |
 | `./gradlew test --rerun-tasks` (after SQL/doc changes, before `V1` fix) | Exit 1 | 3/33 failed in `SqlBackfillAndConsistencyTest` — exposed inherited H2 2.2.224 `IDENTITY` incompatibility in `V1__initial.sql` |
 | `./gradlew test --rerun-tasks` (after `V1` fix + hardening pass) | **Exit 0** | **36/36 passed, 0 failed, 0 skipped** (1s) |

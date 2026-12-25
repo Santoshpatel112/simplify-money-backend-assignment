@@ -19,9 +19,9 @@ Prerequisites: **JDK 17+** (tested on JDK 26 targeting `--release 17`). Docker i
 
 ```bash
 # 1. Dependency-free smoke check (compiles with javac alone, no network/DB)
-bash verify.sh
+./verify.sh
 
-# 2. Full JUnit 5 test suite (36 tests)
+# 2. Full JUnit 5 test suite (36 tests, including DynamoDB wire test)
 ./gradlew test
 
 # 3. SQL pipeline & report generation
@@ -72,7 +72,9 @@ Output written by `./gradlew run --args="report submission/"`:
 
 ## Document Model (DynamoDB Single-Table) & 100,000-Transaction Numbers
 
-Table `ledger_sync` with partition key `PK` (S) and sort key `SK` (S). Zero GSIs required. Monetary amounts are stored as exact 2-decimal Strings.
+Table `ledger_sync` with partition key `PK` (S) and sort key `SK` (S). Zero GSIs required. Monetary amounts are stored as exact 2-decimal Strings. `DynamoDbDocumentStore` writes `TXN` + `TOTALS` + `MSG_REF` atomically via `TransactWriteItems`, reads with `ConsistentRead: true`, and paginates `Query` results via `LastEvaluatedKey` (verified over HTTP by `DynamoDbDocumentStoreWireTest`).
+
+`docker-compose.yml` uses `amazon/dynamodb-local:2.5.2` with `user: root` (avoiding SQLite volume permission errors) and a healthcheck asserting HTTP `400` on bare `GET /`.
 
 | Entity | `PK` | `SK` | Served Query |
 |---|---|---|---|
@@ -97,6 +99,22 @@ Table `ledger_sync` with partition key `PK` (S) and sort key `SK` (S). Zero GSIs
 Whole-rupee amounts (`Rs.5`, `INR 18,000`, `INR20`) failed `Amounts.AMOUNT` (`\.[0-9]{2}` required) at `Amounts.java:18` and silently fell through to `Avl Bal` (`Rs.92,213.10`). In `corpus-a.jsonl`, **38 SMS messages / 24 unique transactions** (+ 2 emails) were affected. Fixed with optional decimal matching, balance-clause stripping, anchored capture groups in all parsers, and regression tests. Full 5-line channel note and RCA: [docs/INCIDENT_NOTE.md](docs/INCIDENT_NOTE.md).
 
 ---
+
+## Architecture
+
+```
+src/main/java/in/simplifymoney/ledgersync/
+  model/    RawMessage, NormalizedTxn (frozen), Category (frozen), Direction
+  json/     dependency-free BigDecimal-safe JSON reader/writer
+  parse/    Amounts, Dates, HdfcSmsParser, IciciSmsParser, EmailParser, Parsers
+  ingest/   TxnKey, LedgerRecord, TransactionCategorizer, IngestService
+  report/   Reports (ledger.json, summary.json, reconciliation.json)
+  store/    LedgerStore, SqlLedgerStore, InMemoryLedgerStore, DocumentStore,
+            SingleTableDocumentModel, InspectableDocumentStore,
+            DynamoDbDocumentStore, InMemoryDocumentStore,
+            Backfill, ConsistencyChecker, DocumentStoreBenchmark
+  App.java  migrate | ingest | report | backfill | check-consistency | benchmark
+```
 
 ## Key Rules Respected
 
