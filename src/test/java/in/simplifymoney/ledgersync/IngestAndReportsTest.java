@@ -165,6 +165,53 @@ class IngestAndReportsTest {
                 () -> new IngestService(new Parsers(), store).ingestFile(bad));
     }
 
+    @Test
+    void overlappingCorporaMergeEvidenceAndPairCrossBatchTransfers() {
+        InMemoryLedgerStore store = new InMemoryLedgerStore();
+        IngestService service = new IngestService(new Parsers(), store);
+
+        // Batch 1: outgoing leg SMS only
+        var batch1 = List.of(
+                new in.simplifymoney.ledgersync.model.RawMessage("m-sms-1", "sms", "AD-HDFCBK-S",
+                        OffsetDateTime.parse("2026-08-01T14:22:00+05:30"), "dev-1",
+                        "Sent INR 5,000\nTo: IMPS/P2A/PARAG KAPOOR\nOn: 01 Aug 26 14:21\nA/c: XX4821\nAvailable Balance: INR 53768.76\n-HDFC Bank"));
+        assertEquals(1, service.ingestMessages(batch1).transactionsWritten());
+        assertEquals(Category.SPEND, store.all().get(0).category());
+
+        // Batch 2: email duplicate of outgoing leg + matching incoming leg on 9075
+        var batch2 = List.of(
+                new in.simplifymoney.ledgersync.model.RawMessage("m-eml-1", "email", "alerts@hdfcbank.net",
+                        OffsetDateTime.parse("2026-08-01T14:25:00+05:30"), "dev-1",
+                        "Date: Sat, 01 Aug 2026 14:21:00 +0530\nSubject: Transaction alert on your account\n\n"
+                                + "Dear Customer,\n\nYour account ending 4821 has been debited with INR 5,000.\n"
+                                + "Merchant / Remarks: IMPS/P2A/PARAG KAPOOR\nTransaction reference: 1111222233\n"),
+                new in.simplifymoney.ledgersync.model.RawMessage("m-sms-2", "sms", "VM-ICICIB-T",
+                        OffsetDateTime.parse("2026-08-01T14:23:00+05:30"), "dev-1",
+                        "ICICI Bank Acct XX9075 Cr INR 5,000 on 01-Aug-2026 14:22; IMPS/P2A/PARAG KAPOOR ref no 9999888877. BalAvl Rs 52,928.02"));
+
+        assertEquals(1, service.ingestMessages(batch2).transactionsWritten());
+        assertEquals(2, store.count());
+
+        NormalizedTxn legOut = find(store.allRecords(), "m-sms-1");
+        NormalizedTxn legIn = find(store.allRecords(), "m-sms-2");
+        assertEquals(Category.TRANSFER, legOut.category());
+        assertEquals(Category.TRANSFER, legIn.category());
+        assertEquals(List.of("m-eml-1", "m-sms-1"), legOut.sourceMessageIds());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void creditCardAvlLimitNeverCreatesReconciliationDiscrepancies() {
+        OffsetDateTime t0 = OffsetDateTime.of(2026, 7, 3, 11, 51, 0, 0, Dates.IST);
+        List<LedgerRecord> records = List.of(
+                new LedgerRecord(txn("3310", t0, Direction.DEBIT, "1249.99", Category.SPEND, "c1"),
+                        new BigDecimal("196250.03"), BalanceKind.CREDIT_LIMIT),
+                new LedgerRecord(txn("3310", t0.plusDays(1), Direction.DEBIT, "47.33", Category.SPEND, "c2"),
+                        new BigDecimal("199858.01"), BalanceKind.CREDIT_LIMIT));
+        Map<String, Object> recon = Reports.reconciliationFromRecords(records);
+        assertTrue(((List<Object>) recon.get("discrepancies")).isEmpty());
+    }
+
     private static NormalizedTxn find(List<LedgerRecord> records, String msgId) {
         return records.stream()
                 .map(LedgerRecord::txn)

@@ -153,6 +153,26 @@ class SqlBackfillAndConsistencyTest {
                     sample.accountLast4(), sample.occurredAt(), sample.direction(),
                     sample.amount(), Category.TRANSFER, sample.merchant(), sample.sourceMessageIds()));
             assertHasDivergence(sql, docs, "msg_ref:" + msgId + ":category");
+
+            // 7. Tamper transaction amount (shifts natural key -> reports missing_txn + extra_txn + total diff)
+            docs.overwriteMessageRefDirectly(msgId, sample);
+            docs.deleteTxnDirectly(sample);
+            NormalizedTxn wrongAmount = new NormalizedTxn(
+                    sample.accountLast4(), sample.occurredAt(), sample.direction(),
+                    sample.amount().add(new BigDecimal("10.00")), sample.category(),
+                    sample.merchant(), sample.sourceMessageIds());
+            docs.overwriteTxnDirectly(wrongAmount);
+            assertHasDivergence(sql, docs, "missing_txn:");
+            assertHasDivergence(sql, docs, "extra_txn:");
+
+            // 8. Tamper transaction direction
+            docs.deleteTxnDirectly(wrongAmount);
+            Direction flipped = sample.direction() == Direction.DEBIT ? Direction.CREDIT : Direction.DEBIT;
+            NormalizedTxn wrongDir = new NormalizedTxn(
+                    sample.accountLast4(), sample.occurredAt(), flipped,
+                    sample.amount(), sample.category(), sample.merchant(), sample.sourceMessageIds());
+            docs.overwriteTxnDirectly(wrongDir);
+            assertHasDivergence(sql, docs, "extra_txn:");
         }
     }
 

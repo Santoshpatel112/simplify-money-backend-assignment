@@ -26,7 +26,7 @@ public final class HdfcSmsParser implements MessageParser {
     private static final String AMT = "(?:Rs\\.?|INR)\\s*(?<amt>[0-9,]+(?:\\.[0-9]{1,2})?)(?![0-9]|\\.[0-9])";
 
     private static final Pattern V1 = Pattern.compile(
-            AMT + "\\s+(?<dir>debited from|credited to) a/c \\*\\*(?<acct>\\d{4}) "
+            AMT + "\\s+(?<dir>debited from|credited to) a/c (?:\\*\\*|XX)(?<acct>\\d{4}) "
                     + "on (?<when>\\d{2}-\\d{2}-\\d{2} (?:at )?\\d{2}:\\d{2}) "
                     + "(?:to|by) (?<merchant>[^.]+)\\.",
             Pattern.CASE_INSENSITIVE);

@@ -68,8 +68,8 @@ AI assistance (Gemini / Antigravity) was used to audit the corpus, draft parsers
 
 ## 5. What Is Unfinished / Requires Manual Action
 
-- **Live `docker compose up` DynamoDB Local test:** Docker is not installed on this machine, so `DynamoDbDocumentStore` has been compiled and reviewed against DynamoDB's `2012-08-10` JSON protocol but not executed against a running `amazon/dynamodb-local` container yet.
-- **DynamoDB atomic multi-item writes:** `DynamoDbDocumentStore.save()` issues sequential `PutItem` calls for `TXN`, `TOTALS`, and `MSG_REF` rather than `TransactWriteItems`; acceptable for local single-writer backfill, worth upgrading for concurrent production writers.
+- **Live `docker compose up` DynamoDB Local container test:** Docker is not installed on this machine. `DynamoDbDocumentStore` uses atomic `TransactWriteItems` (<=100 items), `ConsistentRead: true`, and `LastEvaluatedKey` pagination, and is verified against an embedded mock HTTP endpoint in `DynamoDbDocumentStoreWireTest` — live execution against `amazon/dynamodb-local:2.5.2` remains pending on a Docker-enabled host.
+- **High-throughput write sharding:** For corporate accounts exceeding ~1,000 RPS on a single `TOTALS` item, shard `TOTALS` across buckets.
 - **Task 0 (app download, 3 referrals, feedback one-pager, social follows):** requires manual action in the Simplify Money mobile app.
 - **Task 1 (Track flow teardown with screenshots):** requires manual interaction with the real Simplify Money app.
 - **Walkthrough video (max 5 min), updated CV, and submission email:** requires manual recording/sending.

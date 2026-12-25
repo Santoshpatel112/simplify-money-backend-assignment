@@ -31,7 +31,7 @@ public final class IciciSmsParser implements MessageParser {
     private static final Pattern V2 = Pattern.compile(
             "ICICI Bank Acct XX(?<acct>\\d{4}) (?<dir>Dr|Cr) " + AMT + " "
                     + "on (?<when>\\d{2}-[A-Za-z]{3}-\\d{4} \\d{2}:\\d{2});\\s*"
-                    + "(?<merchant>.+?)\\s+ref\\s+no\\s+\\d+",
+                    + "(?<merchant>.+?)\\s+ref\\s+no\\s+[A-Za-z0-9]+",
             Pattern.CASE_INSENSITIVE);
 
     @Override

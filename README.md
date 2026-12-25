@@ -21,7 +21,7 @@ Prerequisites: **JDK 17+** (tested on JDK 26 targeting `--release 17`). Docker i
 # 1. Dependency-free smoke check (compiles with javac alone, no network/DB)
 bash verify.sh
 
-# 2. Full JUnit 5 test suite (33 tests)
+# 2. Full JUnit 5 test suite (36 tests)
 ./gradlew test
 
 # 3. SQL pipeline & report generation

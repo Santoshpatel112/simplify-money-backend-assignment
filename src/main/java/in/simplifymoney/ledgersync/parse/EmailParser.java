@@ -30,6 +30,10 @@ public final class EmailParser implements MessageParser {
             "otp|one[- ]time|verify|suspended|pre-approved|offer|loan|promo|newsletter",
             Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern PHISHING_BODY = Pattern.compile(
+            "verify\\s+pan|will\\s+be\\s+suspended|avoid\\s+debit|click\\s+here",
+            Pattern.CASE_INSENSITIVE);
+
     @Override
     public boolean supports(RawMessage m) {
         return m != null && "email".equalsIgnoreCase(m.channel());
@@ -38,6 +42,7 @@ public final class EmailParser implements MessageParser {
     @Override
     public Optional<ParsedTxn> parse(RawMessage m) {
         if (m == null || m.body() == null || m.body().isBlank()) return Optional.empty();
+        if (PHISHING_BODY.matcher(m.body()).find()) return Optional.empty();
         Matcher match = ALERT.matcher(m.body());
         if (!match.find()) return Optional.empty();
 

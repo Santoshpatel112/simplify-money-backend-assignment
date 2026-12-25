@@ -50,7 +50,7 @@ public final class TransactionCategorizer {
                 .thenComparing(Candidate::accountLast4)
                 .thenComparing(Candidate::direction)
                 .thenComparing(Candidate::amount)
-                .thenComparing(c -> c.sourceMessageIds().get(0)));
+                .thenComparing(c -> c.sourceMessageIds().isEmpty() ? "" : c.sourceMessageIds().get(0)));
 
         Set<Integer> transferIndices = findTransferLegs(sorted);
 

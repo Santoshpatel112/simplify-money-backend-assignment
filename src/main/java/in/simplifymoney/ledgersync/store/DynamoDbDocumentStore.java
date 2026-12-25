@@ -102,24 +102,34 @@ public final class DynamoDbDocumentStore implements InspectableDocumentStore {
     @Override
     @SuppressWarnings("unchecked")
     public List<NormalizedTxn> forAccountMonth(String accountLast4, YearMonth month) {
-        Map<String, Object> req = new LinkedHashMap<>();
-        req.put("TableName", tableName);
-        req.put("KeyConditionExpression", "PK = :pk AND begins_with(SK, :prefix)");
-        req.put("ExpressionAttributeValues", Map.of(
-                ":pk", attrS(SingleTableDocumentModel.monthPk(accountLast4, month)),
-                ":prefix", attrS("TXN#")));
-        req.put("ScanIndexForward", false);
+        List<NormalizedTxn> out = new ArrayList<>();
+        long totalScanned = 0;
+        long totalCount = 0;
+        Map<String, Object> lastKey = null;
 
-        Map<String, Object> resp = invoke("Query", req);
-        long scanned = numberField(resp, "ScannedCount");
-        long count = numberField(resp, "Count");
-        lastMetrics = new QueryMetrics(scanned, count);
+        do {
+            Map<String, Object> req = new LinkedHashMap<>();
+            req.put("TableName", tableName);
+            req.put("KeyConditionExpression", "PK = :pk AND begins_with(SK, :prefix)");
+            req.put("ExpressionAttributeValues", Map.of(
+                    ":pk", attrS(SingleTableDocumentModel.monthPk(accountLast4, month)),
+                    ":prefix", attrS("TXN#")));
+            req.put("ScanIndexForward", false);
+            req.put("ConsistentRead", true);
+            if (lastKey != null) req.put("ExclusiveStartKey", lastKey);
 
-        List<Object> items = (List<Object>) resp.getOrDefault("Items", List.of());
-        List<NormalizedTxn> out = new ArrayList<>(items.size());
-        for (Object raw : items) {
-            out.add(SingleTableDocumentModel.fromDocument(fromAttributeMap((Map<String, Object>) raw)));
-        }
+            Map<String, Object> resp = invoke("Query", req);
+            totalScanned += numberField(resp, "ScannedCount");
+            totalCount += numberField(resp, "Count");
+
+            List<Object> items = (List<Object>) resp.getOrDefault("Items", List.of());
+            for (Object raw : items) {
+                out.add(SingleTableDocumentModel.fromDocument(fromAttributeMap((Map<String, Object>) raw)));
+            }
+            lastKey = (Map<String, Object>) resp.get("LastEvaluatedKey");
+        } while (lastKey != null && !lastKey.isEmpty());
+
+        lastMetrics = new QueryMetrics(totalScanned, totalCount);
         return out;
     }
 
@@ -181,16 +191,40 @@ public final class DynamoDbDocumentStore implements InspectableDocumentStore {
                     txn.category(),
                     merchant,
                     new ArrayList<>(mergedIds));
+            if (existing.category() == effective.category()
+                    && existing.merchant().equals(effective.merchant())
+                    && existing.sourceMessageIds().equals(effective.sourceMessageIds())) {
+                return; // already stored identically; avoid redundant writes
+            }
             if (existing.category() != effective.category()) {
                 totals.put(existing.category(), totals.get(existing.category()).subtract(existing.amount()));
                 totals.put(effective.category(), totals.get(effective.category()).add(effective.amount()));
             }
         }
 
-        putItem(SingleTableDocumentModel.toTxnDocument(effective));
-        putItem(SingleTableDocumentModel.toTotalsDocument(effective.accountLast4(), totals));
+        List<Map<String, Object>> docsToWrite = new ArrayList<>();
+        docsToWrite.add(SingleTableDocumentModel.toTxnDocument(effective));
+        docsToWrite.add(SingleTableDocumentModel.toTotalsDocument(effective.accountLast4(), totals));
         for (String msgId : effective.sourceMessageIds()) {
-            putItem(SingleTableDocumentModel.toMessageRefDocument(msgId, effective));
+            docsToWrite.add(SingleTableDocumentModel.toMessageRefDocument(msgId, effective));
+        }
+
+        // Write TXN + TOTALS + MSG_REF atomically when within DynamoDB's 100-item transaction limit.
+        if (docsToWrite.size() <= 100) {
+            List<Object> transactItems = new ArrayList<>(docsToWrite.size());
+            for (Map<String, Object> doc : docsToWrite) {
+                Map<String, Object> put = new LinkedHashMap<>();
+                put.put("TableName", tableName);
+                put.put("Item", toAttributeMap(doc));
+                transactItems.add(Map.of("Put", put));
+            }
+            Map<String, Object> req = new LinkedHashMap<>();
+            req.put("TransactItems", transactItems);
+            invoke("TransactWriteItems", req);
+        } else {
+            for (Map<String, Object> doc : docsToWrite) {
+                putItem(doc);
+            }
         }
     }
 
