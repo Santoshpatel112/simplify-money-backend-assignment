@@ -4,13 +4,13 @@ import in.simplifymoney.ledgersync.model.RawMessage;
 import java.util.List;
 import java.util.Optional;
 
-/** Picks the parser for a message. Add yours here. */
+/** Picks the parser for a message. */
 public final class Parsers {
 
     private final List<MessageParser> parsers;
 
     public Parsers() {
-        this(List.of(new HdfcSmsParser(), new IciciSmsParser()));
+        this(List.of(new HdfcSmsParser(), new IciciSmsParser(), new EmailParser()));
     }
 
     public Parsers(List<MessageParser> parsers) {
@@ -18,6 +18,7 @@ public final class Parsers {
     }
 
     public Optional<ParsedTxn> parse(RawMessage m) {
+        if (m == null) return Optional.empty();
         for (MessageParser p : parsers) {
             if (p.supports(m)) return p.parse(m);
         }

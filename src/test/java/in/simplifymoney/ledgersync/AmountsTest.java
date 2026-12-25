@@ -45,4 +45,41 @@ class AmountsTest {
     void ignoresAMessageWithNoAmountAtAll() {
         assertEquals(null, Amounts.first("Your Swiggy order is on the way!"));
     }
+
+    @Test
+    void readsWholeRupeeAmountWithoutFallingThroughToBalance() {
+        // Regression test for INC-2026-09-11: previously matched Avl Bal Rs.92,213.10.
+        assertEquals(new BigDecimal("5.00"),
+                Amounts.first("Rs.5 debited from a/c **4821 on 04-07-26 at 07:19 "
+                        + "to UPI/WATER CAN. Avl Bal: Rs.92,213.10. Not you? Call 18002586161"));
+    }
+
+    @Test
+    void readsWholeRupeeInrWithThousandsSeparatorBeforeBalance() {
+        // Regression test for INC-2026-09-11: previously matched Avl Bal Rs.49,882.25.
+        assertEquals(new BigDecimal("18000.00"),
+                Amounts.first("Dear Customer, Acct XX9075 is credited with INR 18,000 "
+                        + "on 01/07/2026 21:14. Info: NEFT INWARD SELF. Avl Bal Rs.49,882.25"));
+    }
+
+    @Test
+    void readsWholeRupeeWithoutSpaceAfterCurrencyPrefix() {
+        assertEquals(new BigDecimal("20.00"),
+                Amounts.first("Sent INR20\nTo: UPI/CHAIWALA\nOn: 01 Aug 26 20:06\n"
+                        + "A/c: XX4821\nAvailable Balance: INR 53748.76\n-HDFC Bank"));
+    }
+
+    @Test
+    void readsSingleDecimalAndRejectsThreeDecimalTruncation() {
+        assertEquals(new BigDecimal("25.50"), Amounts.first("Rs.25.5 debited from a/c **4821"));
+        assertEquals(null, Amounts.first("Rs.12.345 debited from a/c **4821"));
+    }
+
+    @Test
+    void handlesNullAndBlankSafely() {
+        assertEquals(null, Amounts.first(null));
+        assertEquals(null, Amounts.first("   "));
+        assertEquals(null, Amounts.statedBalance(null));
+        assertEquals(null, Amounts.statedBalance(""));
+    }
 }
