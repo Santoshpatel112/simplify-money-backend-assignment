@@ -64,4 +64,9 @@ public final class Dates {
             return null;
         }
     }
+
+    /** Format an OffsetDateTime in IST with explicit seconds (matches README schema). */
+    public static String formatIso(OffsetDateTime dt) {
+        return dt.withOffsetSameInstant(IST).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+    }
 }
