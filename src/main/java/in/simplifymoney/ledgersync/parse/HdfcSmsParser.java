@@ -22,11 +22,15 @@ import java.util.regex.Pattern;
 public final class HdfcSmsParser implements MessageParser {
 
     public static final String SENDER = "AD-HDFCBK-S";
+    /** DLT entity id; the operator prefix (AD-, VM-, JD-...) varies per delivery and is not checked. */
+    public static final String ENTITY = "HDFCBK";
 
     private static final String AMT = "(?:Rs\\.?|INR)\\s*(?<amt>[0-9,]+(?:\\.[0-9]{1,2})?)(?![0-9]|\\.[0-9])";
 
+    // Templates are anchored to the start of the body: a real alert IS the template,
+    // whereas a hostile message can only quote one somewhere in the middle.
     private static final Pattern V1 = Pattern.compile(
-            AMT + "\\s+(?<dir>debited from|credited to) a/c (?:\\*\\*|XX)(?<acct>\\d{4}) "
+            "^\\s*" + AMT + "\\s+(?<dir>debited from|credited to) a/c (?:\\*\\*|XX)(?<acct>\\d{4}) "
                     + "on (?<when>\\d{2}-\\d{2}-\\d{2} (?:at )?\\d{2}:\\d{2}) "
                     + "(?:to|by) (?<merchant>[^.]+)\\.",
             Pattern.CASE_INSENSITIVE);
@@ -38,7 +42,7 @@ public final class HdfcSmsParser implements MessageParser {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private static final Pattern CARD = Pattern.compile(
-            AMT + "\\s+spent on HDFC Bank Card x(?<acct>\\d{4}) at (?<merchant>.+?) "
+            "^\\s*" + AMT + "\\s+spent on HDFC Bank Card x(?<acct>\\d{4}) at (?<merchant>.+?) "
                     + "on (?<when>\\d{2}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\.",
             Pattern.CASE_INSENSITIVE);
 
@@ -52,12 +56,13 @@ public final class HdfcSmsParser implements MessageParser {
 
     @Override
     public boolean supports(RawMessage m) {
-        return m != null && "sms".equalsIgnoreCase(m.channel()) && SENDER.equals(m.sender());
+        return m != null && "sms".equalsIgnoreCase(m.channel()) && SenderTrust.isBankSms(m.sender(), ENTITY);
     }
 
     @Override
     public Optional<ParsedTxn> parse(RawMessage m) {
         if (m == null || m.body() == null || m.body().isBlank()) return Optional.empty();
+        if (SenderTrust.containsForeignLink(m.body())) return Optional.empty();
         String body = m.body();
 
         Matcher v1 = V1.matcher(body);

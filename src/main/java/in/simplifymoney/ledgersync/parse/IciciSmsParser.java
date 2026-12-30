@@ -19,29 +19,32 @@ import java.util.regex.Pattern;
 public final class IciciSmsParser implements MessageParser {
 
     public static final String SENDER = "VM-ICICIB-T";
+    /** DLT entity id; the operator prefix varies per delivery and is not checked. */
+    public static final String ENTITY = "ICICIB";
 
     private static final String AMT = "(?:Rs\\.?|INR)\\s*(?<amt>[0-9,]+(?:\\.[0-9]{1,2})?)(?![0-9]|\\.[0-9])";
 
     private static final Pattern V1 = Pattern.compile(
-            "Acct XX(?<acct>\\d{4}) is (?<dir>debited|credited) with " + AMT + " "
+            "^\\s*(?:Dear Customer,\\s*)?Acct XX(?<acct>\\d{4}) is (?<dir>debited|credited) with " + AMT + " "
                     + "on (?<when>\\d{2}/\\d{2}/\\d{4} \\d{2}:\\d{2})\\. "
                     + "Info: (?<merchant>[^.]+)\\.",
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern V2 = Pattern.compile(
-            "ICICI Bank Acct XX(?<acct>\\d{4}) (?<dir>Dr|Cr) " + AMT + " "
+            "^\\s*ICICI Bank Acct XX(?<acct>\\d{4}) (?<dir>Dr|Cr) " + AMT + " "
                     + "on (?<when>\\d{2}-[A-Za-z]{3}-\\d{4} \\d{2}:\\d{2});\\s*"
                     + "(?<merchant>.+?)\\s+ref\\s+no\\s+[A-Za-z0-9]+",
             Pattern.CASE_INSENSITIVE);
 
     @Override
     public boolean supports(RawMessage m) {
-        return m != null && "sms".equalsIgnoreCase(m.channel()) && SENDER.equals(m.sender());
+        return m != null && "sms".equalsIgnoreCase(m.channel()) && SenderTrust.isBankSms(m.sender(), ENTITY);
     }
 
     @Override
     public Optional<ParsedTxn> parse(RawMessage m) {
         if (m == null || m.body() == null || m.body().isBlank()) return Optional.empty();
+        if (SenderTrust.containsForeignLink(m.body())) return Optional.empty();
         String body = m.body();
 
         Matcher v1 = V1.matcher(body);

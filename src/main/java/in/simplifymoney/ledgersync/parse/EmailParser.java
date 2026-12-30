@@ -36,13 +36,16 @@ public final class EmailParser implements MessageParser {
 
     @Override
     public boolean supports(RawMessage m) {
-        return m != null && "email".equalsIgnoreCase(m.channel());
+        // Only mail from a bank's own domain is evidence. A perfectly formatted alert from
+        // alerts@hdfc-bank-secure.com is exactly what a phishing kit would send.
+        return m != null && "email".equalsIgnoreCase(m.channel()) && SenderTrust.isBankEmail(m.sender());
     }
 
     @Override
     public Optional<ParsedTxn> parse(RawMessage m) {
         if (m == null || m.body() == null || m.body().isBlank()) return Optional.empty();
         if (PHISHING_BODY.matcher(m.body()).find()) return Optional.empty();
+        if (SenderTrust.containsForeignLink(m.body())) return Optional.empty();
         Matcher match = ALERT.matcher(m.body());
         if (!match.find()) return Optional.empty();
 

@@ -125,4 +125,54 @@ class ParsersTest {
                 "Your Swiggy order is on the way! Rahul is 5 mins away.")).isEmpty());
         assertTrue(parsers.parse(null).isEmpty());
     }
+
+    private static final String HDFC_DEBIT =
+            "Rs.499.00 debited from a/c **4821 on 04-07-26 at 11:54 to SWIGGY. Avl Bal: Rs.12,000.10. Not you? Call 18002586161";
+
+    @Test
+    void acceptsAnyOperatorPrefixButOnlyTransactionalOrServiceSuffix() {
+        // Same bank, different operator/circle prefix: still the bank.
+        assertTrue(parsers.parse(sms("s-1", "VM-HDFCBK-T", HDFC_DEBIT)).isPresent());
+        assertTrue(parsers.parse(sms("s-2", "JD-HDFCBK-S", HDFC_DEBIT)).isPresent());
+        // Promotional suffix, missing suffix, or a look-alike entity: not the bank.
+        assertTrue(parsers.parse(sms("s-3", "AD-HDFCBK-P", HDFC_DEBIT)).isEmpty());
+        assertTrue(parsers.parse(sms("s-4", "VK-HDFCBK", HDFC_DEBIT)).isEmpty());
+        assertTrue(parsers.parse(sms("s-5", "AD-HDFCBN-S", HDFC_DEBIT)).isEmpty());
+        assertTrue(parsers.parse(sms("s-6", "+919812345678", HDFC_DEBIT)).isEmpty());
+    }
+
+    @Test
+    void rejectsHostileMessagesThatQuoteAPerfectTemplate() {
+        // Template quoted after a lure, from the real header: not anchored at the start -> rejected.
+        assertTrue(parsers.parse(sms("h-1", "AD-HDFCBK-S",
+                "ALERT: " + HDFC_DEBIT)).isEmpty());
+        // Real template, but with a link to a look-alike domain appended.
+        assertTrue(parsers.parse(sms("h-2", "AD-HDFCBK-S",
+                HDFC_DEBIT + " Dispute at hdfc-secure.co/r/8812")).isEmpty());
+        assertTrue(parsers.parse(sms("h-3", "VM-ICICIB-T",
+                "ICICI Bank Acct XX9075 Cr INR 50,000.00 on 05-Aug-2026 07:51; REFUND ref no 216695933242. "
+                        + "BalAvl Rs 63,239.45 Claim: https://icici-refunds.in/x")).isEmpty());
+        // Perfect alert email, wrong domain.
+        String body = "Date: Wed, 29 Jul 2026 21:22:00 +0530\n"
+                + "Subject: Transaction alert on your account\n\n"
+                + "Dear Customer,\n\n"
+                + "Your account ending 4821 has been credited with INR 25,000.00.\n"
+                + "Merchant / Remarks: REFUND\n"
+                + "Transaction reference: 8918827675\n";
+        assertTrue(parsers.parse(email("h-4", "alerts@hdfcbank-alerts.com", body)).isEmpty());
+        assertTrue(parsers.parse(email("h-5", "alerts@hdfcbank.net.evil.io", body)).isEmpty());
+        assertTrue(parsers.parse(email("h-6", "HDFC Bank <alerts@hdfcbank.net>", body)).isPresent());
+    }
+
+    @Test
+    void merchantNamesThatLookLikeLureWordsAreNotHostile() {
+        // "PAN SHOP", "BLINKIT" (contains 'link'), "UPI MANDATE VERIFY" are real merchants in corpus-a.
+        // A keyword blocklist would have dropped them; the link/anchor rules do not.
+        assertTrue(parsers.parse(sms("k-1", "AD-HDFCBK-S",
+                "Rs 90 debited from a/c **4821 on 16-07-26 at 14:09 to UPI/PAN SHOP. Avl Bal: Rs.72,773.77. Not you? Call 18002586161")).isPresent());
+        assertTrue(parsers.parse(sms("k-2", "VM-ICICIB-T",
+                "ICICI Bank Acct XX9075 Dr INR 0.50 on 26-Jul-2026 10:05; UPI MANDATE VERIFY ref no 349951753536. BalAvl Rs 52,005.13")).isPresent());
+        assertTrue(parsers.parse(sms("k-3", "AD-HDFCBK-S",
+                "Rs 1,249.99 spent on HDFC Bank Card x3310 at BLINKIT on 03-07-26 11:51. Avl Limit: Rs.196,250.03. Not you? Call 18002586161")).isPresent());
+    }
 }
