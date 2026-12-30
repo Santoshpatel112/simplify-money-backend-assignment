@@ -119,7 +119,7 @@ public final class App {
                 }
             }
             case "benchmark" -> {
-                String[] benchArgs = args.length >= 2 ? new String[]{args[1]} : new String[0];
+                String[] benchArgs = java.util.Arrays.copyOfRange(args, 1, args.length);
                 DocumentStoreBenchmark.main(benchArgs);
             }
             default -> {

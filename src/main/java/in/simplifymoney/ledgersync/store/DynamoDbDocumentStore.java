@@ -275,6 +275,66 @@ public final class DynamoDbDocumentStore implements InspectableDocumentStore {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> rawItems() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        Map<String, Object> lastKey = null;
+        do {
+            Map<String, Object> req = new LinkedHashMap<>();
+            req.put("TableName", tableName);
+            req.put("ConsistentRead", true);
+            if (lastKey != null) req.put("ExclusiveStartKey", lastKey);
+            Map<String, Object> resp = invoke("Scan", req);
+            List<Object> items = (List<Object>) resp.getOrDefault("Items", List.of());
+            for (Object raw : items) {
+                out.add(fromAttributeMap((Map<String, Object>) raw));
+            }
+            lastKey = (Map<String, Object>) resp.get("LastEvaluatedKey");
+        } while (lastKey != null && !lastKey.isEmpty());
+        return out;
+    }
+
+    /**
+     * Bulk-loads items using DynamoDB BatchWriteItem (25 items per request),
+     * retrying any UnprocessedItems. Used by the 100k benchmark against
+     * DynamoDB Local.
+     */
+    @SuppressWarnings("unchecked")
+    public void batchPutDocuments(List<Map<String, Object>> docs) {
+        final int batchSize = 25;
+        for (int i = 0; i < docs.size(); i += batchSize) {
+            List<Map<String, Object>> slice = docs.subList(i, Math.min(i + batchSize, docs.size()));
+            List<Object> requests = new ArrayList<>(slice.size());
+            for (Map<String, Object> doc : slice) {
+                requests.add(Map.of("PutRequest", Map.of("Item", toAttributeMap(doc))));
+            }
+            Map<String, Object> requestItems = new LinkedHashMap<>();
+            requestItems.put(tableName, requests);
+            int attempts = 0;
+            while (!requestItems.isEmpty()) {
+                Map<String, Object> resp = invoke("BatchWriteItem", Map.of("RequestItems", requestItems));
+                Map<String, Object> unprocessed = (Map<String, Object>) resp.get("UnprocessedItems");
+                if (unprocessed == null || unprocessed.isEmpty()) break;
+                requestItems = unprocessed;
+                if (++attempts > 10) {
+                    throw new DynamoDbException("BatchWriteItem exceeded retry limit with unprocessed items");
+                }
+            }
+        }
+    }
+
+    /** Deletes the table if it exists (useful for clean benchmark runs). */
+    public void deleteTableIfExists() {
+        try {
+            invoke("DeleteTable", Map.of("TableName", tableName));
+        } catch (DynamoDbException e) {
+            if (!e.getMessage().contains("ResourceNotFoundException")) {
+                throw e;
+            }
+        }
+    }
+
+    @Override
     public QueryMetrics lastMetrics() {
         return lastMetrics;
     }

@@ -173,6 +173,12 @@ class SqlBackfillAndConsistencyTest {
                     sample.amount(), sample.category(), sample.merchant(), sample.sourceMessageIds());
             docs.overwriteTxnDirectly(wrongDir);
             assertHasDivergence(sql, docs, "extra_txn:");
+
+            // 9. Inject an orphan MSG_REF not backed by any SQL transaction
+            docs.deleteTxnDirectly(wrongDir);
+            docs.overwriteTxnDirectly(sample);
+            docs.overwriteMessageRefDirectly("m-orphan-999", sample);
+            assertHasDivergence(sql, docs, "extra_msg_ref:m-orphan-999");
         }
     }
 

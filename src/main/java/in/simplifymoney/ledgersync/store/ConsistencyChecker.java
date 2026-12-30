@@ -108,6 +108,26 @@ public final class ConsistencyChecker {
             }
         }
 
+        // 3. Check for orphan MSG_REF items in the document store not backed by SQL.
+        if (documents instanceof InspectableDocumentStore inspectable) {
+            Set<String> expectedMsgIds = new TreeSet<>();
+            for (NormalizedTxn t : sqlCanonical.values()) {
+                expectedMsgIds.addAll(t.sourceMessageIds());
+            }
+            for (Map<String, Object> raw : inspectable.rawItems()) {
+                if (SingleTableDocumentModel.ENTITY_MSG_REF.equals(raw.get("entity_type"))) {
+                    Object msgIdObj = raw.get("message_id");
+                    String msgId = msgIdObj instanceof String s ? s : String.valueOf(raw.get("PK"));
+                    if (!expectedMsgIds.contains(msgId)) {
+                        divergences.add(new Divergence(
+                                "extra_msg_ref:" + msgId,
+                                "<missing>",
+                                String.valueOf(raw.get("txn_key"))));
+                    }
+                }
+            }
+        }
+
         // 4. Verify Q2 pre-aggregated categoryTotals per account.
         for (String acct : accounts) {
             Map<Category, BigDecimal> expected = sqlTotals.getOrDefault(acct, SingleTableDocumentModel.emptyTotals());

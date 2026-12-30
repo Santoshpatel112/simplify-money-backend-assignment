@@ -153,6 +153,17 @@ public final class InMemoryDocumentStore implements InspectableDocumentStore {
     }
 
     @Override
+    public List<Map<String, Object>> rawItems() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (NavigableMap<String, Map<String, Object>> partition : table.values()) {
+            for (Map<String, Object> item : partition.values()) {
+                out.add(new LinkedHashMap<>(item));
+            }
+        }
+        return out;
+    }
+
+    @Override
     public QueryMetrics lastMetrics() {
         return lastMetrics;
     }
