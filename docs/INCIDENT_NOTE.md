@@ -4,7 +4,7 @@
 
 1. **What broke:** Whole-rupee transactions (e.g., `Rs.5` water can) recorded the bank's stated available balance (`Rs.92,213.10`) as the transaction amount, causing `ledger.balance.divergence` (`-1,254,130.19` on `**4821`).
 2. **Root cause:** `src/main/java/in/simplifymoney/ledgersync/parse/Amounts.java:18` required two decimal digits (`\.[0-9]{2}`), so integer amounts failed to match and `Matcher.find()` silently fell through to `Avl Bal`.
-3. **Who was affected (blast radius):** Any message whose transaction amount lacked `.XX` before a decimal balance; in `corpus-a.jsonl`, **38 SMS messages covering 24 unique transactions** (`13` on `**4821`, `11` on `**9075`, `0` on `x3310`) plus `2` emails (`m-00002-69e4cd`, `m-00043-4add25`) that would have returned `null`.
+3. **Who was affected (blast radius):** Any message whose transaction amount lacked `.XX` before a decimal balance; in `corpus-a.jsonl`, **40 raw messages covering 25 unique transactions** — **38 SMS** across **24 unique transactions** (`13` on `**4821`, `11` on `**9075`, `0` on `x3310`) silently captured `Avl Bal`, plus **2 emails** (`m-00002-69e4cd` on `**4821`, `m-00043-4add25` on `**9075`) that would have returned `null` (1 additional touched transaction on `**4821`).
 4. **How it was found & fixed:** Reproduced with `./verify.sh` (`**4821` derived `-1,213,003.85` vs bank `41,126.34`, diff `-1,254,130.19`); made decimals optional (`(?:\.[0-9]{1,2})?(?![0-9]|\.[0-9])`), stripped trailing balance clauses in `Amounts.first()`, and switched parsers to anchored capture groups.
 5. **Why it cannot recur:** Added regression tests in `AmountsTest` and `ParsersTest` (all existing tests stayed green only because they used `.50`, `.33`, `.00`), plus chronological balance-chain reconciliation in `Reports.reconciliationFromRecords` to alert on unexplained jumps immediately.
 
@@ -39,8 +39,8 @@ A message is affected when:
 | Channel | Affected raw messages | Affected unique transactions | Accounts |
 |---|---|---|---|
 | SMS (`AD-HDFCBK-S`, `VM-ICICIB-T`) | 38 | 24 | `4821`: 13, `9075`: 11, `3310`: 0 |
-| Email (`alerts@hdfcbank.net`, `alerts@icicibank.com`) | 2 (`m-00002-69e4cd`, `m-00043-4add25`) | 0 additional (both also had SMS) | `4821`: 1 msg, `9075`: 1 msg |
-| **Total** | **40** | **24** | `4821`, `9075` |
+| Email (`alerts@hdfcbank.net`, `alerts@icicibank.com`) | 2 (`m-00002-69e4cd`, `m-00043-4add25`) | 1 additional (`45000.00` on `4821` had decimal SMS; `2750.00` on `9075` already counted above) | `4821`: 1 msg, `9075`: 1 msg |
+| **Total** | **40** | **25** (`24` corrupted via SMS + `1` email-only `null`) | `4821`: 14, `9075`: 11 |
 
 ### Legacy Row in `db/migration/V2__seed.sql`
 `V2__seed.sql` still contains `m-legacy-0041` (`4821`, `DEBIT`, `92213.10`, `UPI/WATER CAN`) as historical production state. It was **left untouched** so `Backfill` and `ConsistencyChecker` continue operating against the documented legacy dataset; it must be corrected via an explicit operational remediation script/runbook if this service were live.

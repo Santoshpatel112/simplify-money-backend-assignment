@@ -1,0 +1,10 @@
+{
+  "discrepancies": [
+    {
+      "account_last4": "4821",
+      "occurred_at": "2026-07-29T17:06:00+05:30",
+      "amount": "7500.00",
+      "note": "Unaccounted balance drop (likely missing debit alert) of -7500.00 between 2026-07-29T11:53:00+05:30 (bal 36054.05) and 2026-07-29T17:06:00+05:30 (derived 35979.05 vs bank stated 28479.05, before/at debit 75.00)"
+    }
+  ]
+}

@@ -4,7 +4,7 @@ Simplify Money **Software Engineer/Intern (Backend, Java)** take-home assignment
 
 Converts raw bank SMS and alert emails into a **deduplicated, categorized, balance-reconciled financial ledger** backed by both legacy H2 SQL and a **single-table DynamoDB document store** — while keeping `./verify.sh` pure JDK 17 with zero external runtime dependencies.
 
-**Status:** All code tasks complete · **36/36 JUnit 5 tests passing** · `./verify.sh` passing · Frozen files & `V2__seed.sql` untouched · 7 clean local commits (not pushed)
+**Status:** All backend code tasks complete · **39/39 JUnit 5 tests passing** · `./verify.sh` passing · Live DynamoDB Local verified (backfill, consistency check & 100k benchmark) · `submission/*.json` committed · Frozen files & `V2__seed.sql` untouched
 
 ---
 
@@ -16,7 +16,9 @@ docs/
 ├── APPROACH.md                 # 10-entry decision log, corpus discoveries, AI disclosure & video prep
 ├── INCIDENT_NOTE.md            # 5-line #incidents note + full INC-2026-09-11 RCA & blast radius
 ├── TESTING.md                  # Actual commands run, JUnit breakdown & verification results
-└── FINAL_SUBMISSION_CHECKLIST.md # Every requirement marked Completed / Blocked / Needs manual action
+├── TASK0_COMMON_ASSIGNMENT.md  # Task 0 one-pager template (app profile, 3 referrals, feedback, socials)
+├── TASK1_TRACK_TEARDOWN.md     # Task 1 Track & Kuber.AI teardown template (1-2 pages)
+└── FINAL_SUBMISSION_CHECKLIST.md # Every requirement marked Completed / Needs manual action
 ```
 
 ---
@@ -29,7 +31,7 @@ docs/
 # 1. Dependency-free smoke check (compiles with javac alone — no network, no DB)
 ./verify.sh
 
-# 2. Full JUnit 5 test suite (36 tests, including real HTTP DynamoDB wire test)
+# 2. Full JUnit 5 test suite (39 tests, including real HTTP DynamoDB wire test & hostile parser tests)
 ./gradlew test
 
 # 3. Migrate SQL, ingest corpus-a (idempotent), generate the 3 JSON deliverables
@@ -46,7 +48,8 @@ docker compose up -d
 ./gradlew run --args="backfill --in-memory"
 ./gradlew run --args="check-consistency --in-memory"
 
-# 5. 100,000-transaction document model benchmark
+# 5. 100,000-transaction document model benchmark (live DynamoDB Local or in-memory)
+./gradlew run --args="benchmark 100000 --dynamodb"
 ./gradlew run --args="benchmark 100000"
 ```
 
@@ -94,7 +97,7 @@ Full RCA and blast radius table: [docs/INCIDENT_NOTE.md](docs/INCIDENT_NOTE.md).
 
 1. **What broke:** Whole-rupee transactions (e.g., `Rs.5` water can) recorded the bank's stated available balance (`Rs.92,213.10`) as the transaction amount, causing `ledger.balance.divergence` (`-1,254,130.19` on `**4821`).
 2. **Root cause:** `src/main/java/in/simplifymoney/ledgersync/parse/Amounts.java:18` required two decimal digits (`\.[0-9]{2}`), so integer amounts failed to match and `Matcher.find()` silently fell through to `Avl Bal`.
-3. **Who was affected (blast radius):** Any message whose transaction amount lacked `.XX` before a decimal balance; in `corpus-a.jsonl`, **38 SMS messages covering 24 unique transactions** (`13` on `**4821`, `11` on `**9075`, `0` on `x3310`) plus `2` emails (`m-00002-69e4cd`, `m-00043-4add25`) that would have returned `null`.
+3. **Who was affected (blast radius):** Any message whose transaction amount lacked `.XX` before a decimal balance; in `corpus-a.jsonl`, **40 raw messages covering 25 unique transactions** — **38 SMS** across **24 unique transactions** (`13` on `**4821`, `11` on `**9075`, `0` on `x3310`) silently captured `Avl Bal`, plus **2 emails** (`m-00002-69e4cd` on `**4821`, `m-00043-4add25` on `**9075`) that would have returned `null` (1 additional touched transaction on `**4821`).
 4. **How it was found & fixed:** Reproduced with `./verify.sh` (`**4821` derived `-1,213,003.85` vs bank `41,126.34`, diff `-1,254,130.19`); made decimals optional (`(?:\.[0-9]{1,2})?(?![0-9]|\.[0-9])`), stripped trailing balance clauses in `Amounts.first()`, and switched parsers to anchored capture groups.
 5. **Why it cannot recur:** Added regression tests in `AmountsTest` and `ParsersTest` (all existing tests stayed green only because they used `.50`, `.33`, `.00`), plus chronological balance-chain reconciliation in `Reports.reconciliationFromRecords` to alert on unexplained jumps immediately.
 
@@ -119,17 +122,17 @@ Full RCA and blast radius table: [docs/INCIDENT_NOTE.md](docs/INCIDENT_NOTE.md).
 
 ### Examined vs Returned at 100,000 Transactions (200,004 total items across 4 accounts)
 
-> **Environment note:** Docker is not installed on this machine, so these six numbers were measured via `InMemoryDocumentStore` simulating the exact single-table `PK`/`SK` partition and sort-key layout. `DynamoDbDocumentStoreWireTest` verifies the live HTTP wire protocol locally; run `docker compose up -d` and `--dynamodb` on a Docker host to confirm live container `ScannedCount`/`Count`.
+Measured live against **DynamoDB Local (`Version 3.3.2`, `http://localhost:8000`, table `ledger_sync_bench`)** via `./gradlew run --args="benchmark 100000 --dynamodb"` (real wire-level `ScannedCount` and `Count`; identical numbers also reproduced via `InMemoryDocumentStore`):
 
-| Query | Access Pattern | Examined | Returned | Complexity |
+| Query | Access Pattern | `ScannedCount` (Examined) | `Count` (Returned) | Complexity |
 |---|---|---:|---:|---|
 | **Q1** `forAccountMonth("4821", 2025-06)` | Partition `Query`, reverse `SK` | **1,080** | **1,080** | O(k in month) |
 | **Q2** `categoryTotals("4821")` | Single `GetItem` | **1** | **1** | O(1) |
 | **Q3** `byMessageId("m-bench-50000")` | Single `GetItem` | **1** | **1** | O(1) |
 
 ### Backfill & ConsistencyChecker
-- **`Backfill`:** Reads all SQL rows (including dirty legacy duplicates in `V2__seed.sql`), canonicalizes by `TxnKey`, merges sorted `sourceMessageIds`, skips already-synced items on retry after partial failure, and reports `Result(read, written, skipped)`.
-- **`ConsistencyChecker`:** Deeply compares canonicalized SQL vs `DocumentStore` across **8 tamper modes** — missing txns, extra/phantom txns (including phantom accounts), altered amount, direction, category, merchant, `source_message_ids`, corrupted `categoryTotals`, and missing/tampered `byMessageId` refs.
+- **`Backfill`:** Reads all SQL rows (including dirty legacy duplicates in `V2__seed.sql`), canonicalizes by `TxnKey`, merges sorted `sourceMessageIds`, skips already-synced items on retry after partial failure, and reports `Result(read, written, skipped)`. Verified live against DynamoDB Local (`read=271, written=266, skipped=5` on first run; `written=0, skipped=271` on second run).
+- **`ConsistencyChecker`:** Deeply compares canonicalized SQL vs `DocumentStore` across **9 tamper modes** — missing txns, extra/phantom txns (including phantom accounts), altered amount, direction, category, merchant, `source_message_ids`, corrupted `categoryTotals`, missing/tampered `byMessageId` refs, and orphan `MSG_REF` items. Verified live against DynamoDB Local (`divergences: 0`).
 
 ---
 
@@ -146,7 +149,7 @@ ledger-sync-seed/
 ├── fixtures/
 │   ├── corpus-a.jsonl              # 522 raw bank SMS & email messages
 │   └── corpus-a-totals.json        # Checkpoint totals
-├── submission/                     # Generated by `report submission/` (gitignored)
+├── submission/                     # Generated by `report submission/` (committed)
 │   ├── ledger.json
 │   ├── summary.json
 │   └── reconciliation.json
@@ -179,8 +182,10 @@ ledger-sync-seed/
 ## Key Rules, Tests & Open Items
 
 - **Frozen contract verified:** `NormalizedTxn.java`, `Category.java`, `NormalizedTxnContractTest.java`, and `db/migration/V2__seed.sql` have **0 lines modified**.
-- **Tests executed:** `./gradlew test --rerun-tasks` → **36/36 passed, 0 failed, 0 skipped**; double-ingest idempotency confirmed (`transactionsWritten=0` on second run); `check-consistency --in-memory` → `divergences: 0`. Full logs: [docs/TESTING.md](docs/TESTING.md).
+- **Tests executed:** `./gradlew test --rerun-tasks` → **39/39 passed, 0 failed, 0 skipped**; double-ingest idempotency confirmed (`transactionsWritten=0` on second run); live DynamoDB Local `backfill --dynamodb`, `check-consistency --dynamodb` (`divergences: 0`), and `benchmark 100000 --dynamodb` (`1,080/1,080`, `1/1`, `1/1`) all verified. Full logs: [docs/TESTING.md](docs/TESTING.md).
 - **Decisions, corpus discoveries & AI disclosure:** [docs/APPROACH.md](docs/APPROACH.md) (10-entry decision log, concrete `UPI/` → `\bUPI\b` AI catch, walkthrough video prep checklist).
 - **Unfinished / manual items:**
-  - Live `docker compose up -d` check of `amazon/dynamodb-local:2.5.2` (Docker is not installed on this machine).
-  - Task 0 (app download, 3 referrals, feedback one-pager + screenshots, social follows), Task 1 (Track teardown), walkthrough video (≤ 5 min), updated CV, and submission email to `talent.acquisition@simplifymoney.in`. See [docs/FINAL_SUBMISSION_CHECKLIST.md](docs/FINAL_SUBMISSION_CHECKLIST.md).
+  - `docker compose up -d` wrapper test on a Docker-enabled host (Docker CLI is not installed on this Mac; DynamoDB Local `3.3.2` JAR was run directly on port `8000` to verify the live wire protocol, backfill, consistency checker, and 100k benchmark).
+  - Task 0 (app download, 3 referrals, feedback one-pager + screenshots, social follows) — template ready in [docs/TASK0_COMMON_ASSIGNMENT.md](docs/TASK0_COMMON_ASSIGNMENT.md).
+  - Task 1 (Track & Kuber.AI teardown with screenshots) — template ready in [docs/TASK1_TRACK_TEARDOWN.md](docs/TASK1_TRACK_TEARDOWN.md).
+  - Walkthrough video (≤ 5 min), updated CV, and submission email to `talent.acquisition@simplifymoney.in`. See [docs/FINAL_SUBMISSION_CHECKLIST.md](docs/FINAL_SUBMISSION_CHECKLIST.md).

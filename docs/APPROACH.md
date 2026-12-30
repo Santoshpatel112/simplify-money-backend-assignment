@@ -40,17 +40,17 @@
 | Category Totals | `ACCT#<last4>#TOTALS` | `SUMMARY` | Serves Q2 via single `GetItem` (exact 2dp string map) |
 | Message Ref | `MSG#<messageId>` | `TXN` | Serves Q3 via single `GetItem` (denormalized snapshot, 1 round-trip) |
 
-### Measured Results (`./gradlew run --args="benchmark 100000"`)
+### Measured Results (`./gradlew run --args="benchmark 100000 --dynamodb"`)
 
-> **Environment honesty note:** Docker is not installed on this machine, so these numbers were measured on `InMemoryDocumentStore` simulating the exact single-table `PK`/`SK` partition & sort-key structure across 100,000 transactions (200,004 total items across 4 accounts). Run against live `amazon/dynamodb-local` with `docker compose up -d` on a Docker-enabled host to capture wire-level `ScannedCount`/`Count`.
+Measured live against **DynamoDB Local (`Version 3.3.2`, `http://localhost:8000`, table `ledger_sync_bench`)** across 100,000 transactions (200,004 total items across 4 accounts), reporting wire-level `ScannedCount` and `Count` (and reproduced identically in `InMemoryDocumentStore`):
 
-| Query | Access Pattern | Examined | Returned | Complexity |
+| Query | Access Pattern | `ScannedCount` (Examined) | `Count` (Returned) | Complexity |
 |---|---|---|---|---|
 | **Q1** `forAccountMonth("4821", 2025-06)` | `Query` on `PK = ACCT#4821#MONTH#2025-06`, `ScanIndexForward = false` | **1,080** | **1,080** | O(k in month) |
 | **Q2** `categoryTotals("4821")` | `GetItem` on `PK = ACCT#4821#TOTALS`, `SK = SUMMARY` | **1** | **1** | O(1) |
 | **Q3** `byMessageId("m-bench-50000")` | `GetItem` on `PK = MSG#m-bench-50000`, `SK = TXN` | **1** | **1** | O(1) |
 
-With more time / for production high-throughput accounts: shard `TOTALS` writes if single-account write QPS exceeds ~1,000 RPS, and wrap `PutItem` updates of `TXN` + `TOTALS` + `MSG_REF` in DynamoDB `TransactWriteItems` for strict atomicity.
+With more time / for production high-throughput accounts: shard `TOTALS` writes if single-account write QPS exceeds ~1,000 RPS. (`TransactWriteItems` for atomic `TXN` + `TOTALS` + `MSG_REF` writes is already implemented in `DynamoDbDocumentStore`.)
 
 ---
 
@@ -68,10 +68,10 @@ AI assistance (Gemini / Antigravity) was used to audit the corpus, draft parsers
 
 ## 5. What Is Unfinished / Requires Manual Action
 
-- **Live `docker compose up` DynamoDB Local container test:** Docker is not installed on this machine. `DynamoDbDocumentStore` uses atomic `TransactWriteItems` (<=100 items), `ConsistentRead: true`, and `LastEvaluatedKey` pagination, and is verified against an embedded mock HTTP endpoint in `DynamoDbDocumentStoreWireTest` — live execution against `amazon/dynamodb-local:2.5.2` remains pending on a Docker-enabled host.
+- **Docker Compose wrapper check:** Live DynamoDB Local (`3.3.2` JAR on port `8000`) was verified end-to-end (`backfill --dynamodb`, `check-consistency --dynamodb`, `benchmark 100000 --dynamodb`), but `docker compose up -d` itself was not executed on this machine because Docker CLI is not installed here.
 - **High-throughput write sharding:** For corporate accounts exceeding ~1,000 RPS on a single `TOTALS` item, shard `TOTALS` across buckets.
-- **Task 0 (app download, 3 referrals, feedback one-pager, social follows):** requires manual action in the Simplify Money mobile app.
-- **Task 1 (Track flow teardown with screenshots):** requires manual interaction with the real Simplify Money app.
+- **Task 0 (app download, 3 referrals, feedback one-pager, social follows):** template created in `docs/TASK0_COMMON_ASSIGNMENT.md`; requires real mobile app screenshots & friend responses.
+- **Task 1 (Track & Kuber.AI teardown with screenshots):** template created in `docs/TASK1_TRACK_TEARDOWN.md`; requires real mobile app screenshots & observed transaction errors.
 - **Walkthrough video (max 5 min), updated CV, and submission email:** requires manual recording/sending.
 
 ---
